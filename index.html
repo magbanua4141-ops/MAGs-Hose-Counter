@@ -1,0 +1,184 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>Hose Counter</title>
+<style>
+  :root{
+    --bg:#0f172a;      /* slate-900 */
+    --panel:#111827;   /* gray-900 */
+    --ink:#e5e7eb;     /* gray-200 */
+    --muted:#9ca3af;   /* gray-400 */
+    --accent:#38bdf8;  /* sky-400 */
+  }
+
+  html,body{margin:0; background:var(--bg); color:var(--ink); font-family:system-ui,-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;}
+  .wrap{min-height:100%; display:flex; flex-direction:column; gap:12px; padding:12px}
+
+  header{display:flex; align-items:center; justify-content:space-between; gap:10px; background:var(--panel); border-radius:12px; padding:10px}
+  h1{margin:0; font-size:clamp(18px,2.6vw,26px)}
+  .controls{display:flex; gap:8px; flex-wrap:wrap}
+  button{appearance:none; border:0; border-radius:12px; padding:12px 14px; font-weight:800; cursor:pointer; font-size:clamp(14px,2.4vw,18px)}
+  .ghost{background:#1f2937; color:var(--ink)}
+  .accent{background:var(--accent); color:#06202b}
+
+  /* Grids */
+  .grid{display:grid; gap:12px; grid-template-columns:repeat(auto-fit, minmax(160px, 1fr)); align-content:start}
+
+  /* Hose buttons (ADD) */
+  .hose{position:relative; display:flex; flex-direction:column; justify-content:center; align-items:center; min-height:110px; text-align:center; color:#0b1020}
+  .label{font-size:clamp(16px,2.6vw,22px); text-shadow:0 1px 0 rgba(255,255,255,.25)}
+  .sub{font-size:clamp(13px,2.2vw,16px); font-weight:700; opacity:.9}
+  .count-badge{position:absolute; top:8px; right:10px; background:rgba(255,255,255,.9); color:#111827; font-weight:900; padding:6px 10px; border-radius:999px; font-size:clamp(12px,2vw,14px)}
+
+  /* Colors per spec */
+  .c-175 { background:#ef4444; }        /* 1-3/4" red */
+  .c-225 { background:#f472b6; }        /* 2-1/4" pink */
+  .c-3   { background:#fb923c; }        /* 3" orange */
+  .c-5-100-y { background:#fde047; }    /* 5x100 yellow */
+  .c-5-25    { background:#facc15; }    /* 5x25 yellow */
+  .c-5-15    { background:#f59e0b; }    /* 5x15 amber */
+  .c-5-100-r {                         /* 5x100 red (striped yellow) */
+    background: repeating-linear-gradient(135deg,#fde047 0 12px,#fde047 0 20px,#dc2626 20px 28px);
+  }
+
+  /* Subtract buttons: outlined, smaller, same colors */
+  .subgrid{margin-top:2px}
+  .sub-btn{
+    background:none; color:#e5e7eb; border:3px solid currentColor;
+    display:flex; flex-direction:column; justify-content:center; align-items:center; min-height:88px;
+    font-weight:800; text-align:center;
+  }
+  .sub-btn .minus{font-size:2rem; line-height:1; margin-bottom:6px}
+
+  /* Set explicit colors so iOS contrast is good */
+  .sub-175 { color:#ef4444 }
+  .sub-225 { color:#f472b6 }
+  .sub-3   { color:#fb923c }
+  .sub-5-100-y { color:#fde047 }
+  .sub-5-25    { color:#facc15 }
+  .sub-5-15    { color:#f59e0b }
+  .sub-5-100-r { color:#dc2626 }
+
+  .panel{background:var(--panel); border-radius:12px; padding:10px}
+  footer{display:flex; justify-content:space-between; flex-wrap:wrap; gap:8px; color:var(--muted); font-size:13px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>Hose Counter</h1>
+    <div class="controls">
+      <button id="reset" class="ghost">Reset</button>
+      <button id="export" class="accent">Export CSV</button>
+    </div>
+  </header>
+
+  <!-- ADD buttons -->
+  <section class="grid" id="add-buttons"></section>
+
+  <!-- SUBTRACT section -->
+  <section class="panel">
+    <div style="margin-bottom:6px; color:var(--ink); font-weight:700;">Subtract</div>
+    <div class="grid subgrid" id="sub-buttons"></div>
+  </section>
+
+  <footer>
+    <div>Tap to add; use Subtract below to fix mistakes. Auto-saves.</div>
+    <div id="total">Total: 0</div>
+  </footer>
+</div>
+
+<script>
+const HOSES = [
+  { key:'175',     label:'1\u00BE"',      sub:'(1-3/4")',     addCls:'c-175',      subCls:'sub-175' },
+  { key:'225',     label:'2\u00BC"',      sub:'(2-1/4")',     addCls:'c-225',      subCls:'sub-225' },
+  { key:'3',       label:'3"',            sub:'',             addCls:'c-3',        subCls:'sub-3' },
+  { key:'5x100Y',  label:'5" × 100\'',    sub:'Yellow',       addCls:'c-5-100-y',  subCls:'sub-5-100-y' },
+  { key:'5x100R',  label:'5" × 100\'',    sub:'Red (striped)',addCls:'c-5-100-r',  subCls:'sub-5-100-r' },
+  { key:'5x25',    label:'5" × 25\'',     sub:'Yellow',       addCls:'c-5-25',     subCls:'sub-5-25' },
+  { key:'5x15',    label:'5" × 15\'',     sub:'Yellow',       addCls:'c-5-15',     subCls:'sub-5-15' },
+];
+
+const STORAGE_KEY = 'hoseCounter.v3';
+let counts = Object.fromEntries(HOSES.map(h => [h.key, 0]));
+
+// load saved
+try {
+  const saved = JSON.parse(localStorage.getItem(STORAGE_KEY));
+  if (saved && typeof saved === 'object') counts = {...counts, ...saved};
+} catch {}
+
+const addWrap = document.getElementById('add-buttons');
+const subWrap = document.getElementById('sub-buttons');
+
+// build buttons
+HOSES.forEach(h => {
+  // ADD
+  const b = document.createElement('button');
+  b.className = `hose ${h.addCls}`;
+  b.dataset.key = h.key;
+  b.innerHTML = `
+    <div class="count-badge" id="badge-${h.key}">${counts[h.key]}</div>
+    <div class="label">${h.label}</div>
+    ${h.sub ? `<div class="sub">${h.sub}</div>` : ''}`;
+  b.onclick = () => changeCount(h.key, +1);
+  addWrap.appendChild(b);
+
+  // SUBTRACT
+  const s = document.createElement('button');
+  s.className = `sub-btn ${h.subCls}`;
+  s.innerHTML = `<div class="minus">–</div><div>${h.label}${h.sub ? ' '+h.sub:''}</div>`;
+  s.onclick = () => changeCount(h.key, -1);
+  subWrap.appendChild(s);
+});
+
+function changeCount(key, delta){
+  counts[key] = Math.max(0, (counts[key]||0) + delta);
+  persist();
+  updateBadge(key);
+  updateTotal();
+  if (navigator.vibrate) navigator.vibrate(8);
+}
+
+function updateBadge(key){
+  const el = document.getElementById(`badge-${key}`);
+  if (el) el.textContent = counts[key];
+}
+
+function updateTotal(){
+  const total = Object.values(counts).reduce((a,b)=>a+b,0);
+  document.getElementById('total').textContent = `Total: ${total}`;
+}
+
+function persist(){
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(counts));
+}
+
+function resetAll(){
+  if (!confirm('Reset all counts to zero?')) return;
+  HOSES.forEach(h => counts[h.key] = 0);
+  persist();
+  HOSES.forEach(h => updateBadge(h.key));
+  updateTotal();
+}
+
+function exportCSV(){
+  const rows = [['Hose Size','Count']];
+  HOSES.forEach(h => rows.push([`${h.label}${h.sub ? ' '+h.sub:''}`, counts[h.key]]));
+  const csv = rows.map(r => r.map(x => `"${String(x).replace(/"/g,'""')}"`).join(',')).join('\n');
+  const blob = new Blob([csv], {type:'text/csv'});
+  const url = URL.createObjectURL(blob);
+  const a = Object.assign(document.createElement('a'), { href:url, download:`hose-counts-${new Date().toISOString().slice(0,10)}.csv` });
+  document.body.appendChild(a); a.click(); a.remove(); URL.revokeObjectURL(url);
+}
+
+document.getElementById('reset').onclick = resetAll;
+document.getElementById('export').onclick = exportCSV;
+
+// initial paint
+updateTotal();
+</script>
+</body>
+</html>
